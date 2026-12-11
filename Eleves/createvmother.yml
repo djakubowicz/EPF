@@ -1,0 +1,103 @@
+---
+- name: Création d'une VM Azure
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    resource_group: VM_group
+    location: austriaeast       # ou francecentral
+    vnet_name: vnet-demo
+    subnet_name: subnet-demo
+    public_ip_name: pip-demo
+    nsg_name: nsg-demo
+    nic_name: nic-demo
+    vm_name: vm
+    vm_size: Standard_B2ats_v2
+    admin_user: azuruser
+    admin_password: DevDevDev404##
+
+  tasks:
+    - name: Créer le groupe de ressources
+      azure.azcollection.azure_rm_resourcegroup:
+        name: "{{ resource_group }}"
+        location: "{{ location }}"
+
+    - name: Créer le réseau virtuel
+      azure.azcollection.azure_rm_virtualnetwork:
+        resource_group: "{{ resource_group }}"
+        name: "{{ vnet_name }}"
+        address_prefixes: "10.0.0.0/16"
+
+    - name: Créer le sous-réseau
+      azure.azcollection.azure_rm_subnet:
+        resource_group: "{{ resource_group }}"
+        virtual_network_name: "{{ vnet_name }}"
+        name: "{{ subnet_name }}"
+        address_prefix: "10.0.1.0/24"
+
+    - name: Créer l'IP publique
+      azure.azcollection.azure_rm_publicipaddress:
+        resource_group: "{{ resource_group }}"
+        name: "{{ public_ip_name }}"
+        allocation_method: static
+        sku: standard
+  
+    - name: Créer le NSG (SSH + 8080)
+      azure.azcollection.azure_rm_securitygroup:
+        resource_group: "{{ resource_group }}"
+        name: "{{ nsg_name }}"
+        rules:
+          - name: Allow-SSH
+            protocol: Tcp
+            destination_port_range: 22
+            access: Allow
+            priority: 1001
+            direction: Inbound
+          - name: Allow-8080
+            protocol: Tcp
+            destination_port_range: 8080
+            source_address_prefix: "*"
+            access: Allow
+            priority: 1002
+            direction: Inbound
+
+    - name: Créer la carte réseau
+      azure.azcollection.azure_rm_networkinterface:
+        resource_group: "{{ resource_group }}"
+        name: "{{ nic_name }}"
+        virtual_network: "{{ vnet_name }}"
+        subnet_name: "{{ subnet_name }}"
+        security_group: "{{ nsg_name }}"
+        ip_configurations:
+          - name: ipconfig1
+            public_ip_address_name: "{{ public_ip_name }}"
+            primary: true
+
+    - name: Créer la VM
+      azure.azcollection.azure_rm_virtualmachine:
+        resource_group: "{{ resource_group }}"
+        name: "{{ vm_name }}"
+        vm_size: "{{ vm_size }}"
+        admin_username: "{{ admin_user }}"
+        admin_password: "{{ admin_password }}"
+        ssh_password_enabled: true
+        network_interfaces: "{{ nic_name }}"
+        managed_disk_type: Standard_LRS
+        boot_diagnostics:
+          enabled: false
+        image:
+          offer: 0001-com-ubuntu-server-jammy
+          publisher: Canonical
+          sku: 22_04-lts-gen2
+          version: latest
+      register: vm_result
+
+    - name: Récupérer l'IP publique
+      azure.azcollection.azure_rm_publicipaddress_info:
+        resource_group: "{{ resource_group }}"
+        name: "{{ public_ip_name }}"
+      register: pip_info
+
+    - name: Afficher la commande de connexion
+      ansible.builtin.debug:
+        msg: "ssh {{ admin_user }}@{{ pip_info.publicipaddresses[0].ip_address }}"
